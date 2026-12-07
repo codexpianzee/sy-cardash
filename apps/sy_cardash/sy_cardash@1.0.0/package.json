@@ -1,6 +1,6 @@
 {
   "name": "sy_cardash",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Canli motor degerleri (SOME/IP getter'lari + TASU uzerinden OBD); GPU renderer ekranlari",
   "private": false,
   "main": "javascript/runner.js",
@@ -39,6 +39,6 @@
   "productName": "SY Car Data",
   "author": "SY",
   "store": {
-    "description": "SY Car Data - iDrive 8 ekraninizda canli motor verisi: motor devri, turbo basinci, guc ve tork (tepe degerleriyle), yag, sogutma suyu ve emme sicakliklari, aku voltaji; son 5 dakikasiyla yakit ve hava degerleri; maliyetli yolculuk bilgisayari; sanziman verisi (ZF 8HP, salt okunur, deneysel); motor beyninin degerleri gruplar halinde; dizel araclarda DPF sayfasi (kurum yuku, rejenerasyonlar, egzoz sicakliklari, salt okunur, deneysel). Bar uclari, yakit fiyati ve para birimi Ayarlar sayfasindan ayarlanir."
+    "description": "SY Car Data - iDrive 8 ekraninizda canli motor verisi: motor devri, turbo basinci (DME'nin kendi lade basincindan, tavan yok), guc ve tork (tepe degerleriyle), yag, sogutma suyu ve emme sicakliklari, egzoz (EGT) sicakligi; son 5 dakikasiyla yakit ve hava degerleri; maliyetli yolculuk bilgisayari; sanziman verisi (ZF 8HP, salt okunur, deneysel); motor beyninin degerleri gruplar halinde; dizel araclarda DPF sayfasi (kurum yuku, rejenerasyonlar, egzoz sicakliklari, salt okunur, deneysel). Bar uclari, yakit fiyati ve para birimi Ayarlar sayfasindan ayarlanir."
   }
 }
