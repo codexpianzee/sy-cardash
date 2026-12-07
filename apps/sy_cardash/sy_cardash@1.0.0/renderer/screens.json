@@ -249,12 +249,12 @@
           "w": 678,
           "h": 100,
           "opts": {
-            "label": "Aku",
-            "value": 12.6,
-            "unit": "V",
-            "dec": 1,
-            "min": 10,
-            "max": 16,
+            "label": "Egzoz",
+            "value": 0,
+            "unit": "°C",
+            "dec": 0,
+            "min": 0,
+            "max": 900,
             "color": "",
             "size": 52
           }

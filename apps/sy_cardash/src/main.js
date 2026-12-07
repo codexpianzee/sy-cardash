@@ -35,6 +35,9 @@
  * it the misfire monitors (service 06), the acceleration getters and the throttle / pedal PIDs.
  * 1.1.8 (user): battery voltage, a fourth small bar beside the temperatures: Harman's LevelMonitor systemVoltage (the
  * head unit's supply, instance "Inst1"); the car's DME has no OBD PID 0x42. Not car-tested: unit picked by size.
+ * 1.0.8 (user): the fourth bar is now the EGT (the DME's after-catalyst model, 22 5896 with 22 582F its fallback), and
+ * the boost is uncapped: the DME's own charge pressure (22 4205, 22 4A2D its fallback) counts for it too, where OBD
+ * 0x0B stops at 255 kPa = 1.53 bar boost and many DMEs list no 0x70/0x87 (the bar capped at 1.53 bar on those cars).
  *
  * Sources (etc/oap/someip/someip-interfaces.json, instance "1" unless said):
  *   vehicle.CDS / Vehicle2          rpm, temps / speed
@@ -184,6 +187,12 @@ const obdFresh = (k) => o[k] && 'value' in o[k] && Date.now() - o[k].at < OBD_FR
 const busC = (r, cal) => (valid(r, 255) ? cal(r) : undefined);
 let gearK = CAL.gearK;
 const boostTgt = { kpa: null, at: 0 };   // the boost target from 22 4AB0 (absolute kPa): Fuel & air
+// 1.0.8: the DME's own charge pressure (22 4205 STAT_LADEDRUCK_WERT, absolute hPa, fallback 22 4A2D the absolute
+// manifold pressure): no ceiling, while OBD 0x0B stops at 255 kPa (= 1.53 bar boost) and 0x70/0x87 many DMEs
+// don't list. And the exhaust temperature after the catalyst (22 5896, the model, fallback 22 582F): the
+// engine page's fourth bar, in place of the battery voltage.
+const udsBoost = { kpa: undefined, at: 0 };   // absolute kPa, from the DME's 22 4205/4A2D, kept fresh 5 s
+const egt = { val: undefined, at: 0 };        // °C, from the DME's 22 5896/582F, kept fresh 8 s
 const V = {
     // the bus while it answers (polled every 50-100 ms), OBD (a round trip per value) only as fallback
     rpm: () => (busFresh('CDS.statusEngineSpeed2') && valid(raw.rpm, 65535) ? CAL.rpm(raw.rpm) : obdVal('rpm')),
@@ -192,10 +201,15 @@ const V = {
     // pass the outside pressure, car 1.1.2) - outside pressure; else the sport display
     boost: () => {
         const ps = ['boostP', 'mapX', 'map'].filter(obdFresh).map(obdVal).filter((v) => v !== undefined);
+        // 1.0.8: the DME's own 22 4205/4A2D charge pressure: absolute kPa with no 255-kPa ceiling (0x0B stops
+        // at 255 kPa = 1.53 bar boost, which capped the bar on cars whose DME lists no 0x70/0x87)
+        if (udsBoost.kpa !== undefined && Date.now() - udsBoost.at < OBD_FRESH_MS) ps.push(udsBoost.kpa);
         if (ps.length && obdVal('baro') !== undefined) return (Math.max.apply(null, ps) - obdVal('baro')) / 100;
         return V.fesBoost();
     },
     fesBoost: () => (valid(raw.sportBoost, 255) ? CAL.fesBoostBar(raw.sportBoost) : undefined),
+    // 1.0.8: the exhaust temperature after the catalyst (the DME's model), for the engine page's fourth bar
+    egt: () => (egt.val !== undefined && Date.now() - egt.at < 8000 ? egt.val : undefined),
     torque: () => (busFresh('FES.statusActualValueTorque2') && valid(raw.torque, 65535) ? CAL.torqueNm(raw.torque)
         : obdVal('torquePct') !== undefined && obdVal('refTorque') ? obdVal('torquePct') * obdVal('refTorque') / 100 : undefined),
     power: () => (V.torque() !== undefined && V.rpm() !== undefined ? V.torque() * V.rpm() / 9549.3 : undefined),   // kW
@@ -597,6 +611,39 @@ function readBoostTarget() {
     });
 }
 
+// ---- 1.0.8: the engine page's own UDS values ----------------------------------------------------------------
+// The charge pressure (22 4205 STAT_LADEDRUCK_WERT, absolute hPa, x0.078125; 22 4A2D the absolute manifold
+// pressure as its fallback) asked every second while the engine or the Fuel & air page shows: it has no
+// ceiling, where OBD 0x0B stops at 255 kPa (= 1.53 bar boost) and many DMEs list no 0x70/0x87 - the boost bar
+// capped at 1.53 bar on those cars. The exhaust temperature after the catalyst (22 5896 the model, 22 582F
+// its fallback, x0.1 - 273.14) while the engine page shows: the fourth bar beside the temperatures.
+const BOOST_DIDS = ['4205', '4A2D'], EGT_DIDS = ['5896', '582F'];
+const didBytes = (did) => [0x22, parseInt(did, 16) >> 8, parseInt(did, 16) & 255];
+const boostOf = (u) => (u.length >= 5 ? ((u[3] * 256 + u[4]) * 0.078125) / 10 : undefined);    // hPa -> kPa
+const egtOf = (u) => {                                                                        // s16, x0.1 - 273.14
+    if (u.length < 5) return undefined;
+    let s = u[3] * 256 + u[4]; if (s >= 32768) s -= 65536;
+    return s * 0.1 - 273.14;
+};
+function readEngineUds() {
+    if (!tasu || Date.now() > activeUntil) return;
+    const page = screens && screens.st ? screens.st.name : '';
+    if (page === 'engine' || page === 'fuel') {          // the boost bar (engine) and Fuel & air's boost series
+        const did = BOOST_DIDS.find((d) => !udsRefused.has(d));
+        if (did) askDme('boost-' + did, didBytes(did), (u) => {
+            if (u && u[0] === 0x7F) udsRefused.add(did);
+            else if (u && u[0] === 0x62) { const kpa = boostOf(u); if (kpa !== undefined && isFinite(kpa)) Object.assign(udsBoost, { kpa, at: Date.now() }); }
+        });
+    }
+    if (page === 'engine') {                             // the EGT bar, only on the engine page
+        const did = EGT_DIDS.find((d) => !udsRefused.has(d));
+        if (did) askDme('egt-' + did, didBytes(did), (u) => {
+            if (u && u[0] === 0x7F) udsRefused.add(did);
+            else if (u && u[0] === 0x62) { const c = egtOf(u); if (c !== undefined && isFinite(c)) Object.assign(egt, { val: c, at: Date.now() }); }
+        });
+    }
+}
+
 // ---- Details: the engine unit's values in groups (engine-groups.js), pass after pass while the page shows ----------
 const GROUP_DIDS = (() => {      // the catalog's identifiers: the first pass's progress counts against them
     const s = new Set();
@@ -689,7 +736,7 @@ function render() {
         .set('oilBar', { value: rnd(V.oil()), max: ends.oil })
         .set('coolantBar', { value: rnd(V.coolant()), max: ends.coolant })
         .set('intakeBar', { value: rnd(V.iat()), max: ends.intake })
-        .set('batteryBar', { value: rnd(V.volt(), 1) });
+        .set('batteryBar', { value: rnd(V.egt()) });   // 1.0.8: the EGT bar (the battery voltage's place)
     // the page shown (tabs.js): its values only; paused (as Engine): each frame says so, no values. A read that began
     // before the last pause (its at) is not shown after it either
     const pg = screens.st.name, now = Date.now(), paused = now > activeUntil, cur = (x) => (x && x.at >= activeSince ? x : null);
@@ -796,7 +843,7 @@ createHost({
             for (const k of Object.keys(hits)) { rates[k] = hits[k] / 5; hits[k] = 0; }
         }, 5000);
         setInterval(tripTick, 500);                                                 // Trips, also with the screens closed
-        setInterval(() => { readFuelRef(); readBoostTarget(); readTrans(); readDpf(); }, 1000);   // each only while it is needed
+        setInterval(() => { readFuelRef(); readBoostTarget(); readEngineUds(); readTrans(); readDpf(); }, 1000);   // each only while it is needed
         setInterval(readGroups, 2000);
         setInterval(() => { sampleSeries(); if (onPage('dpf')) filt.sample(Date.now()); }, 5000);
     },
